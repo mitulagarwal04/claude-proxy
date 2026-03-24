@@ -1,0 +1,135 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# claude-proxy configuration
+# Location: ~/.config/claude-proxy/config.yaml
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# Quick start:
+#   1. Fill in your API keys below
+#   2. Run: claude-proxy-ctl use <alias>   to switch models
+#   3. Or just set default_model to whichever you want on startup
+#
+# Every model alias can be selected in Claude Code via /model (if you add it
+# as a custom model) OR via:  claude-proxy-ctl use <alias>
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Which model alias to use when nothing is explicitly set
+default_model: ollama-local
+
+
+# ── Provider base URLs ────────────────────────────────────────────────────────
+# You can override these per-model with base_url inside the model block.
+
+providers:
+  nvidia:
+    base_url: https://integrate.api.nvidia.com/v1
+
+  ollama:
+    base_url: http://localhost:11434/v1   # Ollama's OpenAI-compat endpoint
+
+  anthropic:
+    base_url: https://api.anthropic.com   # native passthrough
+
+
+# ── Model aliases ─────────────────────────────────────────────────────────────
+# Each alias maps to a provider + model ID + API key.
+# Switch between them with:  claude-proxy-ctl use <alias>
+#
+# provider: nvidia | ollama | anthropic
+# model_id: the exact model string the provider expects
+# api_key:  leave blank for Ollama (no key needed)
+#           for NVIDIA get one free at https://build.nvidia.com
+#           for Anthropic use your sk-ant-... key
+
+models:
+
+  # ── Ollama (local, no API key) ──────────────────────────────────────────────
+  # Pull models with:  ollama pull <name>
+  # List pulled:       ollama list
+
+  ollama-local:
+    provider: ollama
+    model_id: llama3.2          # change to whatever you've pulled
+    # api_key not needed for Ollama
+
+  ollama-coder:
+    provider: ollama
+    model_id: deepseek-coder-v2  # great for code tasks
+    # api_key not needed for Ollama
+
+  ollama-vision:
+    provider: ollama
+    model_id: llava             # multimodal local model
+    # api_key not needed for Ollama
+
+  # ── NVIDIA NIM (free tier available at build.nvidia.com) ───────────────────
+  # Get your key: https://build.nvidia.com → top-right "Get API Key"
+  # Browse models: https://build.nvidia.com/models
+  # Free credits refresh monthly.
+
+  nvidia-llama:
+    provider: nvidia
+    model_id: meta/llama-3.3-70b-instruct
+    api_key: nvapi-REPLACE_ME
+
+  nvidia-qwen:
+    provider: nvidia
+    model_id: qwen/qwen2.5-72b-instruct
+    api_key: nvapi-REPLACE_ME
+
+  nvidia-mistral:
+    provider: nvidia
+    model_id: mistralai/mistral-large-2-instruct
+    api_key: nvapi-REPLACE_ME
+
+  nvidia-deepseek-r1:
+    provider: nvidia
+    model_id: deepseek-ai/deepseek-r1
+    api_key: nvapi-REPLACE_ME          # R1 — reasoning tasks
+
+  nvidia-deepseek-v3:
+    provider: nvidia
+    model_id: deepseek-ai/deepseek-v3  # fast general purpose
+    api_key: nvapi-REPLACE_ME
+
+  nvidia-nemotron:
+    provider: nvidia
+    model_id: nvidia/llama-3.1-nemotron-70b-instruct
+    api_key: nvapi-REPLACE_ME
+
+  # ── Anthropic passthrough (uses your real Claude API key) ──────────────────
+  # This lets you fall back to real Claude without changing ANTHROPIC_BASE_URL.
+
+  claude-sonnet:
+    provider: anthropic
+    model_id: claude-sonnet-4-6
+    api_key: sk-ant-REPLACE_ME
+
+  claude-opus:
+    provider: anthropic
+    model_id: claude-opus-4-6
+    api_key: sk-ant-REPLACE_ME
+
+  claude-haiku:
+    provider: anthropic
+    model_id: claude-haiku-4-5-20251001
+    api_key: sk-ant-REPLACE_ME
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Tips
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# Add a custom provider (e.g. Together.ai, Groq, any OpenAI-compat API):
+#
+#   providers:
+#     groq:
+#       base_url: https://api.groq.com/openai/v1
+#
+#   models:
+#     groq-llama:
+#       provider: groq
+#       model_id: llama-3.3-70b-versatile
+#       api_key: gsk_REPLACE_ME
+#
+# Any OpenAI-compatible API works — just set provider base_url correctly.
+# ─────────────────────────────────────────────────────────────────────────────

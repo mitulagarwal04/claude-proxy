@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""
+claude-proxy-ctl — manage your claude-proxy instance
+
+Commands:
+  list              Show all configured model aliases
+  use <alias>       Switch the active model
+  status            Show proxy health + current model
+  logs              Follow proxy logs (journalctl -f)
+  restart           Restart the systemd user service
+  reload            Reload config without restarting
+  help              Show this help
+"""
+
+import sys
+import subprocess
+import json
+from pathlib import Path
+
+# ── Try importing optional deps ───────────────────────────────────────────────
+try:
+    import httpx
+except ImportError:
+    httpx = None  # handled at call sites
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+PROXY_URL = "http://localhost:8082"
+CONFIG_FILE = Path.home() / ".config" / "claude-proxy" / "config.yaml"
+
+# ── ANSI colours ──────────────────────────────────────────────────────────────
+
+BOLD  = "\033[1m"
+DIM   = "\033[2m"
+GREEN = "\033[32m"
+CYAN  = "\033[36m"
+YELLOW= "\033[33m"
+RED   = "\033[31m"
+RESET = "\033[0m"
+
+def ok(msg):   print(f"{GREEN}✓{RESET} {msg}")
+def err(msg):  print(f"{RED}✗{RESET} {msg}", file=sys.stderr)
+def info(msg): print(f"{CYAN}·{RESET} {msg}")
+
+# ── Config loading ─────────────────────────────────────────────────────────────
+
+def load_config() -> dict:
+    if yaml is None:
+        err("pyyaml not installed. Run: pip install pyyaml")
+        sys.exit(1)
+    if not CONFIG_FILE.exists():
+        err(f"Config not found at {CONFIG_FILE}")
+        err("Run install.sh to set up claude-proxy.")
+        sys.exit(1)
+    with open(CONFIG_FILE) as f:
+        return yaml.safe_load(f)
+
+# ── HTTP helpers ───────────────────────────────────────────────────────────────
+
+def get(path: str) -> dict | None:
+    if httpx is None:
+        err("httpx not installed.")
+        return None
+    try:
+        r = httpx.get(f"{PROXY_URL}{path}", timeout=3)
+        r.raise_for_status()
+        return r.json()
+    except Exception:
+        return None
+
+def post(path: str) -> dict | None:
+    if httpx is None:
+        err("httpx not installed.")
+        return None
+    try:
+        r = httpx.post(f"{PROXY_URL}{path}", timeout=3)
+        r.raise_for_status()
+        return r.json()
+    except Exception:
+        return None
+
+# ── Commands ──────────────────────────────────────────────────────────────────
+
+def cmd_list(_args):
+    config = load_config()
+    health = get("/health")
+    active = health["active_model"] if health else None
+
+    col_alias    = max(len(a) for a in config["models"]) + 2
+    col_provider = 12
+    col_model    = 44
+
+    header = (
+        f"  {'ALIAS':<{col_alias}} {'PROVIDER':<{col_provider}} {'MODEL ID':<{col_model}} STATUS"
+    )
+    print()
+    print(BOLD + header + RESET)
+    print(DIM + "  " + "─" * (col_alias + col_provider + col_model + 14) + RESET)
+
+    for alias, cfg in config["models"].items():
+        is_active = alias == active
+        marker  = f"{GREEN}→{RESET} " if is_active else "  "
+        a_col   = f"{BOLD}{alias}{RESET}" if is_active else alias
+        status  = f"{GREEN}ACTIVE{RESET}" if is_active else DIM + "─" + RESET
+        provider = cfg.get("provider", "?")
+        model_id = cfg.get("model_id", "?")
+
+        # Truncate long model IDs
+        if len(model_id) > col_model - 1:
+            model_id = model_id[:col_model - 4] + "…"
+
+        print(f"{marker}{a_col:<{col_alias + 9}} {provider:<{col_provider}} {model_id:<{col_model}} {status}")
+
+    if not health:
+        print()
+        print(f"  {YELLOW}⚠ Proxy not reachable at {PROXY_URL}{RESET}")
+    print()
+
+
+def cmd_use(args):
+    if not args:
+        err("Usage: claude-proxy-ctl use <alias>")
+        sys.exit(1)
+    alias = args[0]
+    config = load_config()
+
+    if alias not in config["models"]:
+        err(f"Unknown alias: '{alias}'")
+        info(f"Available: {', '.join(config['models'].keys())}")
+        sys.exit(1)
+
+    result = post(f"/proxy/model/{alias}")
+    if result is None:
+        err(f"Could not reach proxy at {PROXY_URL}")
+        err("Is it running?  →  systemctl --user status claude-proxy")
+        sys.exit(1)
+
+    cfg = config["models"][alias]
+    ok(f"Switched to {BOLD}{alias}{RESET}  ({cfg['provider']} / {cfg['model_id']})")
+
+
+def cmd_status(_args):
+    health = get("/health")
+    print()
+    if health:
+        print(f"  {BOLD}Proxy{RESET}     {PROXY_URL}  {GREEN}(running){RESET}")
+        print(f"  {BOLD}Alias{RESET}     {health['active_model']}")
+        print(f"  {BOLD}Provider{RESET}  {health['provider']}")
+        print(f"  {BOLD}Model ID{RESET}  {health['model_id']}")
+    else:
+        print(f"  {BOLD}Proxy{RESET}     {PROXY_URL}  {RED}(not running){RESET}")
+        print(f"  Start with:  systemctl --user start claude-proxy")
+    print()
+
+
+def cmd_logs(_args):
+    subprocess.run(
+        ["journalctl", "--user", "-u", "claude-proxy", "-f", "--no-pager"],
+        check=False,
+    )
+
+
+def cmd_restart(_args):
+    subprocess.run(["systemctl", "--user", "restart", "claude-proxy"], check=False)
+    import time; time.sleep(1.2)
+    health = get("/health")
+    if health:
+        ok(f"Restarted. Active: {health['active_model']}")
+    else:
+        err("Proxy didn't come back up. Check: claude-proxy-ctl logs")
+
+
+def cmd_reload(_args):
+    """Ask the proxy to re-read config (currently just restarts — uvicorn hot-reload)."""
+    subprocess.run(["systemctl", "--user", "reload-or-restart", "claude-proxy"], check=False)
+    ok("Reloaded (config is read on every request, so this is mostly a courtesy restart).")
+
+
+def cmd_help(_args):
+    print(__doc__)
+
+
+# ── Dispatch ──────────────────────────────────────────────────────────────────
+
+COMMANDS = {
+    "list":    cmd_list,
+    "use":     cmd_use,
+    "status":  cmd_status,
+    "logs":    cmd_logs,
+    "restart": cmd_restart,
+    "reload":  cmd_reload,
+    "help":    cmd_help,
+}
+
+if __name__ == "__main__":
+    argv = sys.argv[1:]
+    if not argv or argv[0] in ("-h", "--help"):
+        cmd_help([])
+        sys.exit(0)
+
+    cmd = argv[0]
+    if cmd not in COMMANDS:
+        err(f"Unknown command: '{cmd}'")
+        cmd_help([])
+        sys.exit(1)
+
+    COMMANDS[cmd](argv[1:])
