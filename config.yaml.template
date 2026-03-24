@@ -73,7 +73,7 @@ models:
 
   nvidia-qwen:
     provider: nvidia
-    model_id: qwen/qwen2.5-72b-instruct
+    model_id: https://integrate.api.nvidia.com/v1
     api_key: nvapi-REPLACE_ME
 
   nvidia-mistral:
